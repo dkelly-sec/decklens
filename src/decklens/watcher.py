@@ -466,6 +466,10 @@ class Watcher:
             if self.misses >= self.rearm_after:  # battle over: ready for the next one
                 if self.flagged:
                     self._tell("ended")
+                if self.pending is not None and not self.reported:
+                    # Read but never confirmed: the history shows a battle with no scout.
+                    log.info("battle screen gone before two reads agreed (last read: %s)",
+                             describe(self.pending))
                 self.reported, self.pending, self.agree = False, None, 0
                 self.unread, self.flagged = 0, False
             return None
@@ -479,6 +483,7 @@ class Watcher:
             if self.unread >= self.unreadable_after:
                 self._tell("unreadable")
                 self.flagged = True
+                log.info("opponent's corner unreadable this battle")
             return None
         self.unread = 0
         self._learn_rows(shape, placed)

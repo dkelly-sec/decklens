@@ -1607,6 +1607,7 @@ function resultList(players) {
     // a name like the one read (name_match is null when no name was given).
     button.dataset.confident = String(Boolean(r.active || (r.clan_match && r.name_match !== false)));
     button.dataset.nameMatch = String(r.name_match !== false);
+    button.dataset.nameRead = String(r.name_match === true);  // a name was given and fits
     button.dataset.active = String(Boolean(r.active));
     button.dataset.clanMatch = String(Boolean(r.clan_match));
     button.dataset.tag = r.tag;
@@ -1671,6 +1672,9 @@ const NOT_KNOWN_NO_CLAN = " Without a clan the game can't be searched; after the
 // (plain digits), and it is the player's own: among a few candidates, the one whose
 // profile shows exactly that rating is the opponent, even when their name is in a
 // script the reader gets wrong. Looks at up to RATING_CHECKS profiles, best first.
+// But ratings move in steps of about 30, so two candidates often share one (Jesús
+// and BryxZz of Club Quesillo, both 1,857): a rating only counts when one player
+// checked has it, or when just one of those who have it has the name that was read.
 const RATING_MATCHES = "Rating matches";
 const RATING_CHECKS = 5;
 
@@ -1678,23 +1682,25 @@ async function ratingMatch(buttons, rating) {
   const some = buttons.filter((b) => b.dataset.tag).slice(0, RATING_CHECKS);
   const profiles = await Promise.all(some.map((b) =>
     api("/api/players/" + tagPath(b.dataset.tag)).catch(() => null)));
-  const at = profiles.findIndex((p) => p && p.ultimate && p.rating === rating);
-  return at < 0 ? null : some[at];
+  const hits = some.filter((_, i) => profiles[i] && profiles[i].ultimate && profiles[i].rating === rating);
+  if (hits.length <= 1) return hits[0] || null;
+  const named = hits.filter((b) => b.dataset.nameRead === "true");
+  return named.length === 1 ? named[0] : null;
 }
 
-// Auto-scout picks the player for you. One confident match (in the clan that was
-// read with a name like the one read, or online right now) is opened at once.
-// With none, or several, and a rating read off the screen, whoever has exactly
-// that rating is opened. Failing that: the first confident match, else the top
-// result with a similar name as a best guess, else nobody. Results are already
-// sorted best-first. You can still pick someone else. Returns whether anyone was
-// picked.
+// Auto-scout picks the player for you. With a rating read off the screen,
+// whoever has exactly that rating is opened, even over a "confident" match:
+// a clanless "Solaris" (1,624) once beat the real "Solar" (1,857), whose stored
+// clan was out of date. Failing that: the first confident match, else the top
+// result with a similar name, else nobody. If a rating was read and the pick
+// doesn't have it, it's only ever a best guess. Results are already sorted
+// best-first. You can still pick someone else. Returns whether anyone was picked.
 async function autoOpen(out, allowGuess = true, rating = null) {
   const buttons = [...out.querySelectorAll(".result-button")];
   const confident = buttons.filter((b) => b.dataset.confident === "true");
   let pick = null;
   let badge = null;
-  if (rating && confident.length !== 1) {
+  if (rating) {
     pick = await ratingMatch(buttons, rating);
     if (pick) badge = RATING_MATCHES;
   }
@@ -1709,7 +1715,8 @@ async function autoOpen(out, allowGuess = true, rating = null) {
     pick = buttons.find((b) => b.dataset.active === "true") || (inClan.length === 1 ? inClan[0] : null);
   }
   if (!pick) return false;
-  pick.dataset.badge = badge || (pick.dataset.confident === "true" ? "Auto-picked" : "Best guess");
+  const sure = pick.dataset.confident === "true" && !rating;  // a read rating nobody had: doubt
+  pick.dataset.badge = badge || (sure ? "Auto-picked" : "Best guess");
   pick.dataset.auto = "1";
   pick.click();
   delete pick.dataset.auto;
