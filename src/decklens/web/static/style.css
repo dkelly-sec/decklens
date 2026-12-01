@@ -540,6 +540,9 @@ section + section { margin-top: clamp(28px, 4vw, 48px); }
 .result-won { color: var(--blue-ink); }
 .result-lost { color: var(--red-ink); }
 .result-draw { color: var(--muted); }
+.past-game { padding: 12px 0; border-bottom: 1px solid var(--rule); }
+.past-game .table-wrap { margin-top: 8px; }
+.past-game details { margin-top: 6px; }
 
 .record-search { width: 100%; margin: 4px 0 10px; }
 .record-list { list-style: none; margin: 0; padding: 0; display: grid; }

@@ -669,6 +669,24 @@ def test_breakdown_by_match_level_and_tier(predictor):
     assert top200["range"][0] < top200["rate"] < top200["range"][1]
 
 
+def test_breakdown_picks_levels_and_leaves_out_one_game(predictor):
+    from datetime import datetime, timedelta, timezone
+
+    from decklens.web.tiers import TierStats
+
+    start = datetime(2026, 11, 30, tzinfo=timezone.utc)
+    timed = [(*r, start + timedelta(minutes=n)) for n, r in enumerate(_tier_rows())]
+    stats = TierStats(predictor.archetypes, lambda: timed)
+    i, j = (int(x) for x in predictor.archetypes.assign([MY_DECK, OPP_DECK]))
+    both = stats.matchup(MY_DECK, OPP_DECK, i, j, levels=("exact", "7"))
+    assert [r["level"] for r in both["levels"]] == ["exact", "7"]
+    assert _cells(both, "exact")[200]["games"] == 8
+    # The first row is a top-200 win at `start`: leaving that game out drops it from every tier.
+    without = stats.matchup(MY_DECK, OPP_DECK, i, j, levels=("exact",), exclude=start)
+    assert {t: (c["wins"], c["games"]) for t, c in _cells(without, "exact").items()} == {
+        200: (5, 7), 1000: (8, 10), None: (12, 14)}
+
+
 def test_breakdown_mirrors_and_hidden_heroes(predictor):
     from decklens.web.tiers import TierStats
 
@@ -1407,6 +1425,42 @@ def test_my_record_by_opponent_archetype(predictor):
     assert [g["result"] for g in recent] == ["lost", "won", "won"]       # newest first
     assert len(recent[0]["deck"]["cards"]) == 8 and recent[0]["time"] > recent[1]["time"]
     assert app.get("/api/players/%232PP/record?days=500").status_code == 422
+
+
+def test_past_games_with_matchup_odds(predictor):
+    from datetime import datetime, timezone
+
+    from decklens.web.tiers import TierStats
+
+    older = datetime(2026, 10, 29, tzinfo=timezone.utc)
+    same = datetime(2026, 10, 30, 1, 3, tzinfo=timezone.utc)      # also in the battle log
+    stored = [(older, False, 0, 2, list(MY_DECK), cards(MY_DECK), OPP, "Stored Name",
+               list(OPP_DECK), cards(OPP_DECK)),
+              (same, True, 1, 0, list(MY_DECK), cards(MY_DECK), OPP, None,
+               list(OPP_DECK), cards(OPP_DECK))]
+    app, _, _ = make(predictor, rows=stored)
+    r = app.get("/api/players/%232PP/games?days=90").json()
+    assert r["stored"] is True and r["window_days"] is None        # no battle table: no odds
+    games = r["games"]
+    assert [g["result"] for g in games] == ["lost", "won", "lost"]  # newest first, no dupes, no trail
+    assert games[0]["opponent"]["name"] == HOSTILE[:64]             # escaped by the page, not here
+    assert games[-1]["opponent"]["name"] == "Stored Name" and games[-1]["crowns"] == [0, 2]
+    assert len(games[0]["their_deck"]["cards"]) == 8 and len(games[0]["my_deck"]["cards"]) == 8
+    assert games[0]["their_archetype"] in predictor.archetypes.names
+    assert all("odds" not in g and "ids" not in g for g in games)
+
+    predictor.tiers = TierStats(predictor.archetypes, _tier_rows)
+    try:
+        r = app.get("/api/players/%232PP/games?days=90").json()
+        assert r["window_days"] == 14
+        odds = r["games"][0]["odds"]
+        assert [lv["level"] for lv in odds] == ["exact", "7"]
+        assert [c["tier"] for c in odds[0]["cells"]] == [200, 1000, None]
+        assert odds[0]["cells"][0]["games"] == 8
+    finally:
+        predictor.tiers = None
+    assert app.get("/api/players/%232PP/games?days=500").status_code == 422
+    assert app.get("/api/players/nope/games").status_code == 400
 
 
 def test_my_tags_come_from_the_environment(monkeypatch):
