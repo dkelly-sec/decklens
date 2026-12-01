@@ -65,6 +65,21 @@ def test_last_seasons_rank_is_not_this_seasons():
     assert parse_profile_rank(profile).rank == 9100
 
 
+def test_last_seasons_rank_is_dropped_once_medals_move():
+    # Seen Dec 2026: medals live (2186) but the rank still last season's final 7853.
+    profile = {
+        "tag": "#2PP", "name": "Me",
+        "currentPathOfLegendSeasonResult": {"leagueNumber": 7, "trophies": 2186, "rank": 7853},
+        "lastPathOfLegendSeasonResult": {"leagueNumber": 7, "trophies": 2410, "rank": 7853},
+    }
+    entry = parse_profile_rank(profile)
+    assert (entry.rating, entry.rank) == (2186, None)
+
+    from decklens.web.services import summarise_player
+    s = summarise_player(profile)
+    assert (s["ultimate"], s["rating"], s["rank"]) == (True, 2186, None)
+
+
 def test_below_ultimate_champion_has_no_rank_or_medals():
     # League 5 this season, but the API still carries last season's rank and rating.
     profile = {

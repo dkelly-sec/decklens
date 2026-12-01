@@ -71,11 +71,13 @@ def is_ultimate_champion(league: int | None) -> bool:
 def current_season_result(profile: dict[str, Any]) -> dict[str, Any]:
     """The profile's current-season Ranked result, without last season's numbers.
 
-    Early in a season the API keeps showing last season's final rank and rating
-    in currentPathOfLegendSeasonResult. Below Ultimate Champion there is no rank
-    or rating this season, so any there are last season's; and in Ultimate
-    Champion, numbers matching lastPathOfLegendSeasonResult are last season's
-    too. Either way, drop the rank and rating (the league stays)."""
+    The API keeps showing last season's final rank in currentPathOfLegendSeasonResult
+    well into the new season, even after the medals there have moved on (seen Dec
+    2026: rank still last season's 7,853 while medals were live at 2,186). So:
+    below Ultimate Champion there is no rank or rating this season, drop both; in
+    Ultimate Champion, a rank equal to last season's final rank is last season's,
+    drop it; and medals equal to last season's alongside it are too. The league
+    always stays."""
     current = profile.get("currentPathOfLegendSeasonResult")
     current = dict(current) if isinstance(current, dict) else {}
     last = profile.get("lastPathOfLegendSeasonResult")
@@ -83,10 +85,12 @@ def current_season_result(profile: dict[str, Any]) -> dict[str, Any]:
     league = _first_int(current, "leagueNumber")
     rank, last_rank = _first_int(current, "rank"), _first_int(last, "rank")
     below_top = league is not None and not is_ultimate_champion(league)
-    repeated = rank is not None and rank == last_rank and (
+    stale_rank = rank is not None and rank == last_rank
+    stale_rating = stale_rank and (
         _first_int(current, "trophies", "rating") == _first_int(last, "trophies", "rating"))
-    if below_top or repeated:
+    if below_top or stale_rank:
         current.pop("rank", None)
+    if below_top or stale_rating:
         current.pop("trophies", None)
         current.pop("rating", None)
     return current
