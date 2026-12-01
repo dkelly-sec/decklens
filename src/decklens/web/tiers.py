@@ -30,7 +30,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable, Sequence
 
@@ -134,6 +134,7 @@ class BattleTable:
     lock0: np.ndarray         # each side's win condition and spells, as an id (see lock_of)
     lock1: np.ndarray
     locks: dict[tuple, int]   # win condition and spells -> id
+    times: np.ndarray = field(default_factory=lambda: np.zeros(0))  # battle time, epoch s; nan if unknown
 
     def lock_id(self, deck: Sequence[int], wincons: Sequence[int]) -> int:
         return self.locks.get(lock_of(deck, wincons), -1)  # -1: no stored deck has it
@@ -185,6 +186,8 @@ def build_table(model: ArchetypeModel, rows: Sequence[tuple]) -> BattleTable:
     now = datetime.now(timezone.utc)
     days_ago = np.array([(now - r[5]).days if len(r) > 5 and r[5] else -1 for r in rows],
                         dtype=int)  # older 5-field rows carry no time
+    times = np.array([r[5].timestamp() if len(r) > 5 and r[5] else np.nan for r in rows],
+                     dtype=float)
     locks: dict[tuple, int] = {}
     arch0, lock0 = _per_deck(model, [tuple(r[1]) for r in rows], locks)
     arch1, lock1 = _per_deck(model, [tuple(r[3]) for r in rows], locks)
@@ -197,6 +200,7 @@ def build_table(model: ArchetypeModel, rows: Sequence[tuple]) -> BattleTable:
         days_ago=days_ago, rank0=ranks[0], rank1=ranks[1],
         lock0=lock0, lock1=lock1,
         locks=locks,
+        times=times,
     )
 
 
@@ -263,17 +267,24 @@ class TierStats:
             self._first.wait(FIRST_BUILD_WAIT)
         return self._table
 
-    def matchup(self, deck_a: Sequence[int], deck_b: Sequence[int], arch_a: int, arch_b: int
+    def matchup(self, deck_a: Sequence[int], deck_b: Sequence[int], arch_a: int, arch_b: int,
+                levels: Sequence[str] | None = None, exclude: datetime | None = None
                 ) -> dict[str, Any] | None:
         """Your record (deck_a) against theirs (deck_b) at every match level and tier.
 
         A 7-card deck (a Hero the API hides) needs one card fewer to match.
+        levels: only these match levels (keys of LEVELS); all by default.
+        exclude: leave out the battle played at this time, so a past game's own
+        result never counts towards its odds.
         """
         t = self.table()
         if t is None:
             return None
         deck_mirror = set(deck_a) == set(deck_b)
-        tier_masks = [t.worst <= c if c is not None else np.ones(len(t.worst), dtype=bool)
+        keep = np.ones(len(t.worst), dtype=bool)
+        if exclude is not None and len(t.times) == len(keep):
+            keep = ~(np.abs(t.times - exclude.timestamp()) < 1.0)   # nan compares False: kept
+        tier_masks = [(t.worst <= c if c is not None else np.ones(len(t.worst), dtype=bool)) & keep
                       for c in COLUMNS]
         a0, a1 = t.overlap(t.cards0, deck_a), t.overlap(t.cards1, deck_a)
         b0, b1 = t.overlap(t.cards0, deck_b), t.overlap(t.cards1, deck_b)
@@ -281,8 +292,10 @@ class TierStats:
         la, lb = t.lock_id(deck_a, wincons), t.lock_id(deck_b, wincons)
         locked_first = (t.lock0 == la) & (t.lock1 == lb)
         locked_second = (t.lock1 == la) & (t.lock0 == lb)
-        levels = []
+        out = []
         for key, need in LEVELS:
+            if levels is not None and key not in levels:
+                continue
             if need is None:
                 first = (t.arch0 == arch_a) & (t.arch1 == arch_b)    # you were side 0
                 second = (t.arch1 == arch_a) & (t.arch0 == arch_b)   # you were side 1
@@ -296,7 +309,7 @@ class TierStats:
             first, second = first & locked_first, second & locked_second
             games = first | second
             won = (first & (t.winner == 0)) | (~first & second & (t.winner == 1))
-            levels.append({"level": key, "cells": [
+            out.append({"level": key, "cells": [
                 {"tier": c, **_cell(won, games & m, mirror)} for c, m in zip(COLUMNS, tier_masks)
             ]})
-        return {"window_days": WINDOW_DAYS, "levels": levels}
+        return {"window_days": WINDOW_DAYS, "levels": out}

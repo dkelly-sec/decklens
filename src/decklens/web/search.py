@@ -48,6 +48,31 @@ _MY_GAMES = """
 """
 
 
+# One player's stored Ranked games with both decks, for the past-games view:
+# (time, did they win (None = draw), my crowns, their crowns, my card ids, my raw
+# cards, their tag, their name (None if not indexed), their card ids, their raw cards).
+_PAST_GAMES = """
+    SELECT b.battle_time,
+           CASE WHEN b.winner_side IS NULL THEN NULL ELSE b.winner_side = me.side END,
+           me.crowns, them.crowns, me.card_ids, me.cards,
+           them.player_tag, p.name, them.card_ids, them.cards
+    FROM battle_players me
+    JOIN battle_players them ON them.battle_id = me.battle_id AND them.side <> me.side
+    JOIN battles b ON b.battle_id = me.battle_id
+    LEFT JOIN players p ON p.tag = them.player_tag
+    WHERE me.player_tag = %s AND b.battle_type = 'pathOfLegend'
+      AND b.battle_time >= now() - make_interval(days => %s)
+    ORDER BY b.battle_time DESC
+    LIMIT %s
+"""
+
+
+def past_games(conn: Connection, tag: str, days: int, limit: int) -> list[tuple]:
+    with conn.cursor() as cur:
+        cur.execute(_PAST_GAMES, (tag, days, limit))
+        return cur.fetchall()
+
+
 def my_games(conn: Connection, tag: str, days: int) -> list[tuple]:
     with conn.cursor() as cur:
         cur.execute(_MY_GAMES, (tag, days))

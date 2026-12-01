@@ -36,8 +36,9 @@ from .security import (
     SameOriginMiddleware, SecurityHeadersMiddleware, TTLCache,
 )
 from .services import (
-    CLAN_SEARCH_LIMIT, Predictor, battle_mix, card_ids, last_opponent, live_clan_lookup,
-    clan_country, deck_link, my_record, qr_rows, rank_at, rank_on_board, recent_decks,
+    CLAN_SEARCH_LIMIT, PAST_GAMES_LIMIT, Predictor, battle_mix, card_ids, last_opponent,
+    live_clan_lookup, clan_country, deck_link, my_record, past_games, qr_rows, rank_at,
+    rank_on_board, recent_decks,
     rematches, safe_tag, session, summarise_player, validate_deck,
 )
 
@@ -279,6 +280,34 @@ def create_app(services: Services, *, hsts: bool = False,
         except Exception as exc:  # database trouble: answer from the live API alone
             log.warning("stored rows unavailable: %s", type(exc).__name__)
             return []
+
+    @app.get("/api/players/{tag}/games", dependencies=[*signed_in, Depends(limit("lookup"))])
+    def games_route(tag: str, days: int = Query(default=7, ge=1, le=90)) -> dict[str, Any]:
+        """Your past Ranked games, each with your record in that exact matchup and in
+        7+ of 8 card versions of it, for the top 200, top 1,000 and all players."""
+        tag = tag_or_400(tag)
+        model = predictor()
+        from .search import past_games as stored_past_games
+
+        rows = stored(lambda conn: stored_past_games(conn, tag, days, PAST_GAMES_LIMIT))
+        since = datetime.now(timezone.utc) - timedelta(days=days)
+        games = past_games(rows, upstream("battlelog", tag), tag, since)
+        window = None
+        if games:
+            for g, label in zip(games, model.archetypes.labels([g["ids"][1] for g in games])):
+                g["their_archetype"] = label
+        if games and model.tiers is not None:
+            decks = [d for g in games for d in g["ids"]]
+            archs = [int(a) for a in model.archetypes.assign(decks)]
+            for n, g in enumerate(games):
+                odds = model.tiers.matchup(*g["ids"], archs[2 * n], archs[2 * n + 1],
+                                           levels=("exact", "7"), exclude=g["when"])
+                if odds is not None:
+                    g["odds"] = odds["levels"]
+                    window = odds["window_days"]
+        for g in games:
+            del g["ids"], g["when"]
+        return {"days": days, "window_days": window, "stored": bool(rows), "games": games}
 
     @app.get("/api/players/{tag}/rank-history", dependencies=[*signed_in, Depends(limit("lookup"))])
     def rank_history_route(tag: str, days: int = Query(default=30, ge=1, le=90)) -> dict[str, Any]:
