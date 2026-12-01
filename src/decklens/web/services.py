@@ -251,6 +251,48 @@ def my_record(games: Sequence[tuple], battle_log: list[dict[str, Any]], tag: str
     return {"games": len(decided), "wins": wins, "archetypes": out}
 
 
+PAST_GAMES_LIMIT = 60   # newest games shown in the past-games view
+
+
+def past_games(stored: Sequence[tuple], battle_log: list[dict[str, Any]], tag: str,
+               since: datetime, limit: int = PAST_GAMES_LIMIT) -> list[dict[str, Any]]:
+    """Your Ranked games, newest first: stored rows (see search.past_games) plus
+    anything newer in your battle log. Each game carries both decks for display,
+    and "ids": (your deck, their deck) as card ids plus form tokens, for the odds."""
+    tag = normalize_tag(tag)
+    seen: dict[datetime, dict[str, Any]] = {}
+
+    def add(when: datetime, won: bool | None, crowns: tuple[int, int], mine: tuple[int, ...],
+            my_raw: list[Any], them_tag: str, them_name: str | None, theirs: tuple[int, ...],
+            their_raw: list[Any]) -> None:
+        seen.setdefault(when, {
+            "time": when.isoformat(), "when": when,
+            "result": "draw" if won is None else "won" if won else "lost",
+            "crowns": list(crowns),
+            "opponent": {"tag": them_tag, "name": _text(them_name) or None},
+            "my_deck": _deck(_cards(my_raw), "ranked"),
+            "their_deck": _deck(_cards(their_raw), "ranked"),
+            "ids": (mine, theirs),
+        })
+
+    for b in _scouted(battle_log):   # the live log first: it has names for everyone
+        sides = _side(b, tag)
+        if sides is None or mode_of(b) != "ranked" or b.battle_time < since:
+            continue
+        me, them = b.players[sides[0]], b.players[sides[1]]
+        add(b.battle_time, None if b.winner is None else b.winner == sides[0],
+            (me.crowns, them.crowns), me.card_ids + form_tokens(list(me.cards)), list(me.cards),
+            them.tag, them.name, them.card_ids + form_tokens(list(them.cards)), list(them.cards))
+    for when, won, my_crowns, their_crowns, my_ids, my_raw, them_tag, them_name, their_ids, \
+            their_raw in stored:
+        if when < since:
+            continue
+        add(when, won, (my_crowns, their_crowns), tuple(my_ids) + form_tokens(my_raw or []),
+            list(my_raw or []), them_tag, them_name,
+            tuple(their_ids) + form_tokens(their_raw or []), list(their_raw or []))
+    return sorted(seen.values(), key=lambda g: g["when"], reverse=True)[:limit]
+
+
 SESSION_GAP_MINUTES = 45   # a longer break than this between games ends a session
 TILT_STREAK = 3            # this many losses in a row: suggest a break
 

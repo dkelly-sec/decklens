@@ -760,7 +760,8 @@ function youView(me) {
 
 // Today, record, rank and tweaks share one spot. A tab is built the first time
 // it's opened; the last one you used is remembered.
-const YOU_TABS = [["today", "Today"], ["record", "Record"], ["rank", "Rank"], ["tweaks", "Tweaks"]];
+const YOU_TABS = [["today", "Today"], ["games", "Games"], ["record", "Record"], ["rank", "Rank"],
+  ["tweaks", "Tweaks"]];
 
 function youTabs(me) {
   const bar = el("div", null, "subtabs");
@@ -778,6 +779,8 @@ function youTabs(me) {
       showRecord(me.tag, box, 30);
     } else if (key === "today") {
       showSession(me.tag, box);
+    } else if (key === "games") {
+      showGames(me.tag, box, 7);
     } else if (key === "rank") {
       showRank(me.tag, box, 30);
     } else if (me.deck.cards.length) {
@@ -1069,6 +1072,59 @@ function recordDetail(a) {
     box.append(game);
   }
   return box;
+}
+
+const GAMES_DAYS = [[1, "24 hours"], [7, "7 days"], [30, "30 days"]];
+
+// One past game: result, opponent and their deck, then how that matchup has gone
+// for other players lately (exact decks and 7+ of 8 cards, by tier).
+function pastGame(g) {
+  const box = el("div", null, "record-game past-game");
+  const line = el("p", null, "meeting");
+  line.append(el("span", RESULT_WORDS[g.result], "result-" + g.result),
+    el("span", g.crowns[0] + "–" + g.crowns[1]),
+    el("span", "vs " + (g.opponent.name || g.opponent.tag)));
+  if (g.their_archetype) line.append(el("span", g.their_archetype, "muted"));
+  line.append(el("span", ago(g.time), "muted"));
+  box.append(line, miniDeck(g.their_deck));
+  if (g.odds) box.append(breakdownTable({ levels: g.odds }));
+  box.append(disclosure("Your deck", miniDeck(g.my_deck)));
+  return box;
+}
+
+// Your past Ranked games, newest first, each with the matchup's win rates.
+async function showGames(tag, box, days) {
+  const filters = filterRow("How far back", GAMES_DAYS, days, (d) => showGames(tag, box, d));
+  show(box, filters, loadingText("Loading your games…"));
+  let r;
+  try {
+    r = await api("/api/players/" + tagPath(tag) + "/games?days=" + days);
+  } catch (error) {
+    show(box, filters, errorBox(error, () => showGames(tag, box, days)));
+    return;
+  }
+  const parts = [filters];
+  if (!r.games.length) {
+    parts.push(calm("No Ranked games in this window yet."));
+  } else {
+    const won = r.games.filter((g) => g.result === "won").length;
+    parts.push(el("p", "Ranked: " + won + " wins from " + plural(r.games.length, "game", "games") +
+      ", newest first.", "detail"));
+    for (const g of r.games) parts.push(pastGame(g));
+    parts.push(disclosure("How to read this", el("p", r.window_days
+      ? "Each table is the win rate of decks like yours against decks like theirs in Ranked games " +
+        "over the last " + r.window_days + " days, with that game itself left out. Exact means " +
+        "both decks card for card; 7+ of 8 allows one card different on each side, with the same " +
+        "win condition, spells, Evolutions and Heroes. Top 200 and Top 1,000 only count games where " +
+        "both players were inside that rank when they played."
+      : "Win rates need stored battles: set WEB_DATABASE_URL and run the crawl.")));
+  }
+  if (!r.stored) {
+    parts.push(disclosure("Keep a longer record", el("p", "Only your last ~25 battles count right now. " +
+      "Add your tag to DECKLENS_MY_TAGS in .env and your games are saved every 15 minutes while " +
+      "DeckLens is open, and with each scheduled crawl.", "setup")));
+  }
+  show(box, ...parts);
 }
 
 function total(variants) {
